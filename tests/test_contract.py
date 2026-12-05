@@ -45,6 +45,7 @@ from cxr_dl.engine import run_experiment
 from cxr_dl.evaluate import validate_and_save_predictions
 from cxr_dl.mock_data import generate_mock_dataset
 from cxr_dl.model import build_resnet18, get_architecture_summary
+from cxr_dl.shenzhen_sandbox import _degrade_with_ssim, _resize_long_edge_gray, compute_ssim_gray
 from cxr_dl.visualize import generate_all_figures
 
 
@@ -366,3 +367,32 @@ def test_generate_all_figures(smoke_results: dict[str, object]) -> None:
         fig_path = figures_dir / filename
         assert fig_path.exists(), f"Missing generated figure: {fig_path}"
         assert fig_path.stat().st_size > 0, f"Empty generated figure: {fig_path}"
+
+
+def test_shenzhen_degradation_and_ssim() -> None:
+    """Verify Shenzhen resizer and SSIM < 0.9 constraint across all 4 degradations."""
+    rng = np.random.default_rng(SEED)
+    y = np.linspace(0.05, 0.95, 600)[:, None]
+    x = np.linspace(0.05, 0.95, 500)[None, :]
+    textured = np.clip(
+        0.45 * (x + y)
+        + 0.18 * np.sin(x * 180.0) * np.cos(y * 180.0)
+        + 0.12 * ((np.sin(y * 90.0) > 0).astype(np.float32)),
+        0.0,
+        1.0,
+    )
+    rgb_arr = np.repeat((textured * 255.0).round().astype(np.uint8)[:, :, None], 3, axis=2)
+    raw_pil = Image.fromarray(rgb_arr, mode="RGB")
+
+    resized = _resize_long_edge_gray(raw_pil, long_edge=1024)
+    assert resized.mode == "L"
+    assert max(resized.size) == 1024
+
+    clean_arr = np.asarray(resized, dtype=np.float32) / 255.0
+    assert compute_ssim_gray(clean_arr, clean_arr) == pytest.approx(1.0, abs=1e-4)
+
+    for cls in ("noise", "blur", "dark", "jpeg"):
+        for level in ("mild", "strong"):
+            deg_pil, ssim_val = _degrade_with_ssim(resized, label=cls, level=level, rng=rng)
+            assert deg_pil.size == resized.size
+            assert ssim_val < 0.9, f"Expected SSIM < 0.9 for {cls}/{level}, got {ssim_val}"
