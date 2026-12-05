@@ -16,10 +16,10 @@ from cxr_dl.shenzhen_sandbox import prepare_shenzhen_sandbox
 def main() -> None:
     parser = argparse.ArgumentParser(description="Download real Shenzhen CXR images from NLM for Part C.")
     parser.add_argument("--output-dir", type=Path, default=Path("shenzhen_cxr"))
-    parser.add_argument("--num-sources", type=int, default=120, help="Number of source CXRs (10..662).")
+    parser.add_argument("--num-sources", type=int, default=40, help="Number of source CXRs (10..662).")
     parser.add_argument("--long-edge", type=int, default=1024)
     parser.add_argument("--seed", type=int, default=SEED)
-    parser.add_argument("--max-workers", type=int, default=8)
+    parser.add_argument("--max-workers", type=int, default=16)
     args = parser.parse_args()
 
     labels_path = prepare_shenzhen_sandbox(

@@ -53,25 +53,28 @@ def compute_ssim_gray(ref: np.ndarray, deg: np.ndarray) -> float:
         ref_f = ref_f / 255.0
         deg_f = deg_f / 255.0
 
-    # Downsample slightly for fast 11x11 Gaussian SSIM while keeping spatial fidelity.
-    t_ref = torch.from_numpy(ref_f).unsqueeze(0).unsqueeze(0)
-    t_deg = torch.from_numpy(deg_f).unsqueeze(0).unsqueeze(0)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    t_ref = torch.from_numpy(ref_f).to(device).unsqueeze(0).unsqueeze(0)
+    t_deg = torch.from_numpy(deg_f).to(device).unsqueeze(0).unsqueeze(0)
 
-    coords = torch.arange(11, dtype=torch.float32) - 5.0
+    coords = torch.arange(11, dtype=torch.float32, device=device) - 5.0
     g1d = torch.exp(-(coords**2) / (2.0 * 1.5**2))
     g1d = g1d / g1d.sum()
-    window = (g1d[:, None] * g1d[None, :]).unsqueeze(0).unsqueeze(0)
+    wx = g1d.view(1, 1, 1, 11)
+    wy = g1d.view(1, 1, 11, 1)
 
-    pad = 5
-    mu1 = F.conv2d(t_ref, window, padding=pad)
-    mu2 = F.conv2d(t_deg, window, padding=pad)
+    def _blur11(x: torch.Tensor) -> torch.Tensor:
+        return F.conv2d(F.conv2d(x, wx, padding=(0, 5)), wy, padding=(5, 0))
+
+    mu1 = _blur11(t_ref)
+    mu2 = _blur11(t_deg)
     mu1_sq = mu1.pow(2)
     mu2_sq = mu2.pow(2)
     mu1_mu2 = mu1 * mu2
 
-    sigma1_sq = F.conv2d(t_ref * t_ref, window, padding=pad) - mu1_sq
-    sigma2_sq = F.conv2d(t_deg * t_deg, window, padding=pad) - mu2_sq
-    sigma12 = F.conv2d(t_ref * t_deg, window, padding=pad) - mu1_mu2
+    sigma1_sq = _blur11(t_ref * t_ref) - mu1_sq
+    sigma2_sq = _blur11(t_deg * t_deg) - mu2_sq
+    sigma12 = _blur11(t_ref * t_deg) - mu1_mu2
 
     c1 = 0.01**2
     c2 = 0.03**2
@@ -134,7 +137,7 @@ def _degrade_with_ssim(
             best_pil = cand_pil
 
         if ssim_val < 0.9:
-            if level == "strong" and attempt < 6 and ssim_val > 0.80:
+            if level == "strong" and attempt < 3 and ssim_val > 0.85:
                 continue
             return cand_pil, ssim_val
 
@@ -151,22 +154,22 @@ def _download_and_resize_one(filename: str, raw_dir: Path, long_edge: int = 1024
             data = resp.read()
         with Image.open(BytesIO(data)) as img:
             resized = _resize_long_edge_gray(img, long_edge=long_edge)
-            resized.save(out_path, format="PNG")
+            resized.save(out_path, format="PNG", compress_level=1)
     return source_id, out_path
 
 
 def prepare_shenzhen_sandbox(
     output_dir: Path,
-    num_sources: int = 120,
+    num_sources: int = 40,
     long_edge: int = 1024,
     seed: int = SEED,
-    max_workers: int = 8,
+    max_workers: int = 16,
 ) -> Path:
     """Download real Shenzhen CXR images from NLM and build a contract-compliant `cxr/` tree.
 
     Args:
         output_dir: Target dataset root (e.g. `/content/shenzhen_cxr`).
-        num_sources: Number of source CXRs to download (up to 662). Defaults to 120 (600 images).
+        num_sources: Number of source CXRs to download (up to 662). Defaults to 40 (200 images).
         long_edge: Target long-edge resolution (1024 per team contract).
         seed: Reproducibility seed (42).
         max_workers: Parallel download threads.
@@ -190,8 +193,10 @@ def prepare_shenzhen_sandbox(
     downloaded: list[tuple[str, Path]] = []
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futures = {pool.submit(_download_and_resize_one, fn, raw_dir, long_edge): fn for fn in selected_files}
-        for fut in as_completed(futures):
+        for idx, fut in enumerate(as_completed(futures), start=1):
             downloaded.append(fut.result())
+            if idx % 10 == 0 or idx == len(selected_files):
+                print(f"[Shenzhen] Downloaded & resized {idx}/{len(selected_files)} source CXRs")
 
     downloaded.sort(key=lambda item: item[0])
     source_ids = [sid for sid, _ in downloaded]
@@ -226,7 +231,7 @@ def prepare_shenzhen_sandbox(
                 rel_path = f"dataset/{split}/{cls}/{sid}_{cls}.png"
                 dest = output_dir / rel_path
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                deg_pil.save(dest, format="PNG")
+                deg_pil.save(dest, format="PNG", compress_level=1)
 
                 rows.append(
                     {
@@ -238,6 +243,9 @@ def prepare_shenzhen_sandbox(
                         "ssim": round(ssim_val, 4),
                     }
                 )
+
+        if (sid_idx + 1) % 10 == 0 or (sid_idx + 1) == len(downloaded):
+            print(f"[Shenzhen] Degraded {sid_idx + 1}/{len(downloaded)} sources ({len(rows)} images)")
 
     df = pd.DataFrame(rows)
     labels_path = output_dir / "labels.csv"
