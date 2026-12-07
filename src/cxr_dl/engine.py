@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 import random
+import time
 from typing import Any
 
 import numpy as np
@@ -146,6 +147,7 @@ def train_model(
     history_rows: list[dict[str, Any]] = []
 
     for epoch in range(1, config.epochs + 1):
+        t0 = time.perf_counter()
         model.train()
         running_loss = 0.0
         running_correct = 0
@@ -184,7 +186,17 @@ def train_model(
             }
         )
 
-        if val_f1 > best_val_f1:
+        improved = val_f1 > best_val_f1
+        elapsed = time.perf_counter() - t0
+        print(
+            f"[{config.model_name}] Epoch {epoch:02d}/{config.epochs} ({elapsed:.1f}s) | "
+            f"train_loss={train_loss:.4f} acc={train_acc:.4f} | "
+            f"val_loss={val_loss:.4f} macro_f1={val_f1:.4f} auc={val_metrics['auc_ovr']:.4f}"
+            f"{' *best' if improved else ''}",
+            flush=True,
+        )
+
+        if improved:
             best_val_f1 = val_f1
             best_epoch = epoch
             epochs_without_improve = 0
@@ -204,6 +216,7 @@ def train_model(
         else:
             epochs_without_improve += 1
             if epochs_without_improve >= config.patience:
+                print(f"[{config.model_name}] Early stopping at epoch {epoch} (best epoch {best_epoch}).", flush=True)
                 break
 
     model.load_state_dict(best_state)

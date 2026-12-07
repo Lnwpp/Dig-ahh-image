@@ -227,6 +227,7 @@ def build_dataloaders(
             shuffle=(split == "train"),
             num_workers=num_workers,
             pin_memory=pin_memory,
+            persistent_workers=(num_workers > 0),
             worker_init_fn=_seed_worker if num_workers > 0 else None,
             generator=generator if split == "train" else None,
         )
