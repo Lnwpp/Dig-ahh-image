@@ -222,9 +222,11 @@ def run_experiment(
     data_root: Path,
     config: TrainConfig,
     device: torch.device | None = None,
+    output_root: Path | None = None,
 ) -> dict[str, Any]:
     """Execute full train -> checkpoint -> test evaluation -> CSV export for M2 or M3."""
     data_root = Path(data_root)
+    target_root = Path(output_root) if output_root is not None else data_root
     seed_everything(config.seed)
 
     if device is None:
@@ -241,8 +243,8 @@ def run_experiment(
     )
 
     model = build_resnet18(num_classes=len(CLASSES), pretrained=config.pretrained).to(device)
-    checkpoint_path = data_root / "checkpoints" / f"{config.model_name}_best.pt"
-    results_dir = data_root / "results"
+    checkpoint_path = target_root / "checkpoints" / f"{config.model_name}_best.pt"
+    results_dir = target_root / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
 
     model, history_df, train_summary = train_model(

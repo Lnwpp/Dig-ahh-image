@@ -396,3 +396,31 @@ def test_shenzhen_degradation_and_ssim() -> None:
             deg_pil, ssim_val = _degrade_with_ssim(resized, label=cls, level=level, rng=rng)
             assert deg_pil.size == resized.size
             assert ssim_val < 0.9, f"Expected SSIM < 0.9 for {cls}/{level}, got {ssim_val}"
+
+
+def test_run_experiment_separate_output_root(tmp_path: Path) -> None:
+    """Verify output_root writes checkpoints/results separately without mutating data_root."""
+    data_root = tmp_path / "readonly_drive_mock"
+    output_root = tmp_path / "local_outputs"
+    generate_mock_dataset(data_root, num_sources=10, seed=SEED)
+
+    cfg = TrainConfig(
+        model_name="M2",
+        epochs=1,
+        batch_size=8,
+        num_workers=0,
+        pretrained=False,
+        seed=SEED,
+    )
+    res = run_experiment(
+        data_root=data_root,
+        config=cfg,
+        device=torch.device("cpu"),
+        output_root=output_root,
+    )
+
+    assert not (data_root / "checkpoints").exists()
+    assert not (data_root / "results").exists()
+    assert (output_root / "checkpoints" / "M2_best.pt").exists()
+    assert (output_root / "results" / "M2_test_pred.csv").exists()
+    assert Path(res["pred_csv_path"]).parent == output_root / "results"
