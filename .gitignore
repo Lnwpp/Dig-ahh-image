@@ -5,7 +5,6 @@ team-tasks-2026-10-15.pdf
 # Datasets, checkpoints & generated artifacts
 cxr/
 mock_cxr/
-shenzhen_cxr/
 local_outputs/
 results/
 checkpoints/
